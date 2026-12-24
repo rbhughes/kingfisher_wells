@@ -23,9 +23,15 @@ PAIRS = [
 def test_stored_distances_match_recomputed():
     con = duckdb.connect()
     con.execute("install spatial; load spatial")
+    # geometry_always_xy pins the axis order st_distance_spheroid assumes.
+    # Before DuckDB 2.0 it defaulted to (lat, lon) -- the reverse of the
+    # WKT's (lon, lat) -- so this test swapped coordinates by hand. 2.0
+    # makes the setting mandatory and 2.1 defaults it to true, so set it
+    # explicitly and feed the geometries in their native (lon, lat) order.
+    # Verified identical to the old hand-swapped form: same row counts,
+    # same worst-case disagreement to the last bit.
+    con.execute("SET geometry_always_xy = true")
     for stored, a, b in PAIRS:
-        # DuckDB's st_distance_spheroid expects (lat, lon) point order,
-        # the reverse of the WKT's (lon, lat).
         n, worst = con.execute(f"""
             with g as (
               select {stored} as stored,
@@ -33,9 +39,7 @@ def test_stored_distances_match_recomputed():
               from '{PARQUET}'
               where {a} is not null and {b} is not null
                 and {stored} is not null)
-            select count(*), max(abs(stored - st_distance_spheroid(
-                st_point(st_y(ga), st_x(ga)),
-                st_point(st_y(gb), st_x(gb)))))
+            select count(*), max(abs(stored - st_distance_spheroid(ga, gb)))
             from g
         """).fetchone()
         assert n > 8000, f"{stored}: unexpectedly few rows ({n})"
